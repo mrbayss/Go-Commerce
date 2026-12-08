@@ -25,9 +25,8 @@ Store:
 
 Category:
 - `GET /categories` (Bearer Auth) — hanya kategori aktif
-- `POST /categories` · `PATCH /categories/:id` · `DELETE /categories/:id` (Admin)
 - `GET /categories/:id` (Bearer Auth)
-- `GET /admin/categories` (Admin) — termasuk kategori nonaktif
+- `GET /admin/categories` · `POST /admin/categories` · `PATCH /admin/categories/:id` · `DELETE /admin/categories/:id` (Admin) — `GET` termasuk kategori nonaktif
 
 Product:
 - `POST /products` (Bearer Auth, toko active) — produk + minimal 1 varian

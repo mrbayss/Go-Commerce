@@ -93,10 +93,10 @@ Env override: Viper mengganti `.` → `_` (mis. `POSTGRES_PASS`, `JWT_SECRET`). 
 | PATCH | `/api/v1/admin/stores/:id/reject` | Admin |
 | GET | `/api/v1/categories` | Bearer Token (hanya kategori aktif) |
 | GET | `/api/v1/categories/:id` | Bearer Token |
-| POST | `/api/v1/categories` | Admin |
-| PATCH | `/api/v1/categories/:id` | Admin |
-| DELETE | `/api/v1/categories/:id` | Admin |
 | GET | `/api/v1/admin/categories` | Admin (termasuk nonaktif) |
+| POST | `/api/v1/admin/categories` | Admin |
+| PATCH | `/api/v1/admin/categories/:id` | Admin |
+| DELETE | `/api/v1/admin/categories/:id` | Admin |
 | POST | `/api/v1/products` | Bearer Token (toko `active`) |
 | GET | `/api/v1/products/me` | Bearer Token |
 | GET | `/api/v1/products/:id` | Bearer Token (pemilik atau admin) |
