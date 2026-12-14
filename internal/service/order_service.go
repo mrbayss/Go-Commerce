@@ -21,6 +21,12 @@ type OrderService interface {
 	GetByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*model.OrderRes, error)
 	ListByStore(ctx context.Context, sellerUserID uuid.UUID, page, limit int) ([]model.OrderRes, int64, error)
 	GetByStore(ctx context.Context, sellerUserID, orderID uuid.UUID) (*model.OrderRes, error)
+	ConfirmPaymentByStore(ctx context.Context, sellerUserID, orderID uuid.UUID) (*model.OrderRes, error)
+	ConfirmPaymentByAdmin(ctx context.Context, orderID uuid.UUID) (*model.OrderRes, error)
+	ShipByStore(ctx context.Context, sellerUserID, orderID uuid.UUID) (*model.OrderRes, error)
+	CompleteByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*model.OrderRes, error)
+	CancelByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*model.OrderRes, error)
+	CancelByStore(ctx context.Context, sellerUserID, orderID uuid.UUID) (*model.OrderRes, error)
 }
 
 type orderService struct {
@@ -137,6 +143,89 @@ func (os *orderService) GetByStore(ctx context.Context, sellerUserID, orderID uu
 	return orderResponse(order), nil
 }
 
+func (os *orderService) ConfirmPaymentByStore(ctx context.Context, sellerUserID, orderID uuid.UUID) (*model.OrderRes, error) {
+	log := serviceLogger(ctx, os.Log, "ConfirmPaymentByStore").WithField("order_id", orderID.String())
+
+	store, err := os.sellerStore(ctx, log, sellerUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	order, err := os.OrderRepo.ConfirmPaymentByStore(ctx, store.ID, orderID)
+	if err != nil {
+		return nil, os.transitionError(log, err, "order cannot be confirmed for payment in its current status")
+	}
+	log.Info("order payment confirmed")
+	return orderResponse(order), nil
+}
+
+// ConfirmPaymentByAdmin confirms payment for any order. Admin-only is
+// enforced by the router guard (RequireRoles), like store approve/reject.
+func (os *orderService) ConfirmPaymentByAdmin(ctx context.Context, orderID uuid.UUID) (*model.OrderRes, error) {
+	log := serviceLogger(ctx, os.Log, "ConfirmPaymentByAdmin").WithField("order_id", orderID.String())
+
+	order, err := os.OrderRepo.ConfirmPaymentByID(ctx, orderID)
+	if err != nil {
+		return nil, os.transitionError(log, err, "order cannot be confirmed for payment in its current status")
+	}
+	log.Info("order payment confirmed")
+	return orderResponse(order), nil
+}
+
+func (os *orderService) ShipByStore(ctx context.Context, sellerUserID, orderID uuid.UUID) (*model.OrderRes, error) {
+	log := serviceLogger(ctx, os.Log, "ShipByStore").WithField("order_id", orderID.String())
+
+	store, err := os.sellerStore(ctx, log, sellerUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	order, err := os.OrderRepo.ShipByStore(ctx, store.ID, orderID)
+	if err != nil {
+		return nil, os.transitionError(log, err, "order cannot be shipped in its current status")
+	}
+	log.Info("order shipped")
+	return orderResponse(order), nil
+}
+
+func (os *orderService) CompleteByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*model.OrderRes, error) {
+	log := serviceLogger(ctx, os.Log, "CompleteByBuyer").WithField("order_id", orderID.String())
+
+	order, err := os.OrderRepo.CompleteByBuyer(ctx, buyerID, orderID)
+	if err != nil {
+		return nil, os.transitionError(log, err, "order cannot be completed in its current status")
+	}
+	log.Info("order completed")
+	return orderResponse(order), nil
+}
+
+func (os *orderService) CancelByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*model.OrderRes, error) {
+	log := serviceLogger(ctx, os.Log, "CancelByBuyer").WithField("order_id", orderID.String())
+
+	order, err := os.OrderRepo.CancelByBuyer(ctx, buyerID, orderID)
+	if err != nil {
+		return nil, os.transitionError(log, err, "order cannot be cancelled in its current status")
+	}
+	log.Info("order cancelled")
+	return orderResponse(order), nil
+}
+
+func (os *orderService) CancelByStore(ctx context.Context, sellerUserID, orderID uuid.UUID) (*model.OrderRes, error) {
+	log := serviceLogger(ctx, os.Log, "CancelByStore").WithField("order_id", orderID.String())
+
+	store, err := os.sellerStore(ctx, log, sellerUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	order, err := os.OrderRepo.CancelByStore(ctx, store.ID, orderID)
+	if err != nil {
+		return nil, os.transitionError(log, err, "order cannot be cancelled in its current status")
+	}
+	log.Info("order cancelled")
+	return orderResponse(order), nil
+}
+
 // sellerStore resolves the caller's store for seller order endpoints.
 // Unlike the product endpoints (requireActiveStore), order history stays
 // visible even if the store later becomes suspended or rejected — only a
@@ -152,6 +241,22 @@ func (os *orderService) sellerStore(ctx context.Context, log *logrus.Entry, user
 		return nil, apperrors.Wrap(err, http.StatusInternalServerError, "failed to retrieve store")
 	}
 	return store, nil
+}
+
+// transitionError maps a failed status transition: foreign or missing
+// orders answer 404 (same privacy rule as reads), a status that does not
+// allow the transition answers 409 with the action-specific message.
+func (os *orderService) transitionError(log *logrus.Entry, err error, conflictMessage string) error {
+	if errors.Is(err, repository.ErrOrderNotFound) {
+		log.Warn("order not found")
+		return apperrors.Wrap(nil, http.StatusNotFound, "order not found")
+	}
+	if errors.Is(err, repository.ErrInvalidOrderTransition) {
+		log.Warn("invalid order transition")
+		return apperrors.Wrap(nil, http.StatusConflict, conflictMessage)
+	}
+	log.WithError(err).Error("failed to update order status")
+	return apperrors.Wrap(err, http.StatusInternalServerError, "failed to update order status")
 }
 
 // notFoundOr500 maps a scoped order lookup failure: foreign or missing

@@ -109,6 +109,115 @@ func (oc *OrderController) GetByStore(c fiber.Ctx) error {
 	return response.SuccessResponse(c, "order retrieved successfully", res)
 }
 
+func (oc *OrderController) ConfirmPaymentByStore(c fiber.Ctx) error {
+	userID, _, err := middleware.AuthIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	orderID, err := parseOrderID(c)
+	if err != nil {
+		return err
+	}
+
+	res, err := oc.OrderService.ConfirmPaymentByStore(c.Context(), userID, orderID)
+	if err != nil {
+		return err
+	}
+
+	return response.SuccessResponse(c, "payment confirmed successfully", res)
+}
+
+func (oc *OrderController) ConfirmPaymentByAdmin(c fiber.Ctx) error {
+	orderID, err := parseOrderID(c)
+	if err != nil {
+		return err
+	}
+
+	res, err := oc.OrderService.ConfirmPaymentByAdmin(c.Context(), orderID)
+	if err != nil {
+		return err
+	}
+
+	return response.SuccessResponse(c, "payment confirmed successfully", res)
+}
+
+func (oc *OrderController) ShipByStore(c fiber.Ctx) error {
+	userID, _, err := middleware.AuthIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	orderID, err := parseOrderID(c)
+	if err != nil {
+		return err
+	}
+
+	res, err := oc.OrderService.ShipByStore(c.Context(), userID, orderID)
+	if err != nil {
+		return err
+	}
+
+	return response.SuccessResponse(c, "order shipped successfully", res)
+}
+
+func (oc *OrderController) CompleteByBuyer(c fiber.Ctx) error {
+	userID, _, err := middleware.AuthIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	orderID, err := parseOrderID(c)
+	if err != nil {
+		return err
+	}
+
+	res, err := oc.OrderService.CompleteByBuyer(c.Context(), userID, orderID)
+	if err != nil {
+		return err
+	}
+
+	return response.SuccessResponse(c, "order completed successfully", res)
+}
+
+func (oc *OrderController) CancelByBuyer(c fiber.Ctx) error {
+	userID, _, err := middleware.AuthIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	orderID, err := parseOrderID(c)
+	if err != nil {
+		return err
+	}
+
+	res, err := oc.OrderService.CancelByBuyer(c.Context(), userID, orderID)
+	if err != nil {
+		return err
+	}
+
+	return response.SuccessResponse(c, "order cancelled successfully", res)
+}
+
+func (oc *OrderController) CancelByStore(c fiber.Ctx) error {
+	userID, _, err := middleware.AuthIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	orderID, err := parseOrderID(c)
+	if err != nil {
+		return err
+	}
+
+	res, err := oc.OrderService.CancelByStore(c.Context(), userID, orderID)
+	if err != nil {
+		return err
+	}
+
+	return response.SuccessResponse(c, "order cancelled successfully", res)
+}
+
 func parseOrderID(c fiber.Ctx) (uuid.UUID, error) {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {

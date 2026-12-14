@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/mrbayss/Go-Commerce/internal/entity"
@@ -17,6 +18,10 @@ var (
 	ErrOrderNotFound = errors.New("order not found")
 	// ErrCartEmpty signals a checkout attempt with no items in the cart.
 	ErrCartEmpty = errors.New("cart is empty")
+	// ErrInvalidOrderTransition signals the requested status change is not
+	// allowed from the order's current status (including repeating an
+	// already-applied transition, e.g. cancelling twice).
+	ErrInvalidOrderTransition = errors.New("invalid order status transition")
 )
 
 type OrderRepository interface {
@@ -26,6 +31,12 @@ type OrderRepository interface {
 	GetByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*entity.Order, error)
 	ListByStore(ctx context.Context, storeID uuid.UUID, page, limit int) ([]entity.Order, int64, error)
 	GetByStore(ctx context.Context, storeID, orderID uuid.UUID) (*entity.Order, error)
+	ConfirmPaymentByStore(ctx context.Context, storeID, orderID uuid.UUID) (*entity.Order, error)
+	ConfirmPaymentByID(ctx context.Context, orderID uuid.UUID) (*entity.Order, error)
+	ShipByStore(ctx context.Context, storeID, orderID uuid.UUID) (*entity.Order, error)
+	CompleteByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*entity.Order, error)
+	CancelByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*entity.Order, error)
+	CancelByStore(ctx context.Context, storeID, orderID uuid.UUID) (*entity.Order, error)
 }
 
 type orderRepository struct {
@@ -228,4 +239,156 @@ func (r *orderRepository) getScoped(ctx context.Context, where string, ownerID, 
 		return nil, err
 	}
 	return &order, nil
+}
+
+// ConfirmPaymentByStore marks a pending payment as paid for the caller's
+// store and records paid_at. Manual payment: the transfer itself happened
+// outside the system, the seller only confirms it here.
+func (r *orderRepository) ConfirmPaymentByStore(ctx context.Context, storeID, orderID uuid.UUID) (*entity.Order, error) {
+	return r.transition(ctx, "store_id = ?", storeID, orderID,
+		[]entity.OrderStatus{entity.OrderStatusPendingPayment}, entity.OrderStatusPaid, false)
+}
+
+// ConfirmPaymentByID is ConfirmPaymentByStore without a store scope, for
+// admins. The caller (router guard) must already have required the admin role.
+func (r *orderRepository) ConfirmPaymentByID(ctx context.Context, orderID uuid.UUID) (*entity.Order, error) {
+	return r.transition(ctx, "", uuid.Nil, orderID,
+		[]entity.OrderStatus{entity.OrderStatusPendingPayment}, entity.OrderStatusPaid, false)
+}
+
+// ShipByStore marks a paid order as shipped for the caller's store.
+func (r *orderRepository) ShipByStore(ctx context.Context, storeID, orderID uuid.UUID) (*entity.Order, error) {
+	return r.transition(ctx, "store_id = ?", storeID, orderID,
+		[]entity.OrderStatus{entity.OrderStatusPaid}, entity.OrderStatusShipped, false)
+}
+
+// CompleteByBuyer marks a shipped order as completed by its buyer.
+func (r *orderRepository) CompleteByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*entity.Order, error) {
+	return r.transition(ctx, "buyer_id = ?", buyerID, orderID,
+		[]entity.OrderStatus{entity.OrderStatusShipped}, entity.OrderStatusCompleted, false)
+}
+
+// CancelByBuyer cancels the buyer's own order before it is shipped and
+// returns its stock in the same transaction.
+func (r *orderRepository) CancelByBuyer(ctx context.Context, buyerID, orderID uuid.UUID) (*entity.Order, error) {
+	return r.transition(ctx, "buyer_id = ?", buyerID, orderID,
+		[]entity.OrderStatus{entity.OrderStatusPendingPayment, entity.OrderStatusPaid},
+		entity.OrderStatusCancelled, true)
+}
+
+// CancelByStore cancels an order of the caller's store before it is shipped
+// and returns its stock in the same transaction.
+func (r *orderRepository) CancelByStore(ctx context.Context, storeID, orderID uuid.UUID) (*entity.Order, error) {
+	return r.transition(ctx, "store_id = ?", storeID, orderID,
+		[]entity.OrderStatus{entity.OrderStatusPendingPayment, entity.OrderStatusPaid},
+		entity.OrderStatusCancelled, true)
+}
+
+// transition applies one status change in a single transaction: the order
+// row is locked (scoped to the buyer or store, or unscoped by ID when
+// ownerID is uuid.Nil for admins), the current status must be in
+// allowedFrom, and the update itself is guarded by that same condition so
+// concurrent transitions serialize on the lock and the loser observes the
+// new status instead of applying twice. When restoreStock is set, every
+// item's quantity is added back to its variant before the status update,
+// still inside the transaction. Returns the order reloaded with items.
+func (r *orderRepository) transition(ctx context.Context, where string, ownerID, orderID uuid.UUID, allowedFrom []entity.OrderStatus, to entity.OrderStatus, restoreStock bool) (*entity.Order, error) {
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var order entity.Order
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		var err error
+		if ownerID == uuid.Nil {
+			err = query.First(&order, "id = ?", orderID).Error
+		} else {
+			err = query.First(&order, "id = ? AND "+where, orderID, ownerID).Error
+		}
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrOrderNotFound
+			}
+			return err
+		}
+
+		allowed := false
+		for _, status := range allowedFrom {
+			if order.Status == status {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return ErrInvalidOrderTransition
+		}
+
+		if restoreStock {
+			if err := restoreOrderStock(ctx, tx, order.ID); err != nil {
+				return err
+			}
+		}
+
+		updates := map[string]any{"status": to}
+		if to == entity.OrderStatusPaid {
+			updates["paid_at"] = time.Now()
+		}
+		res := tx.Model(&entity.Order{}).
+			Where("id = ? AND status IN ?", order.ID, allowedFrom).
+			Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrInvalidOrderTransition
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if ownerID == uuid.Nil {
+		var order entity.Order
+		err := r.db.WithContext(ctx).
+			Preload("Items", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+			First(&order, "id = ?", orderID).Error
+		if err != nil {
+			return nil, err
+		}
+		return &order, nil
+	}
+	return r.getScoped(ctx, where, ownerID, orderID)
+}
+
+// restoreOrderStock adds every ordered quantity back to its variant.
+// Variants are locked in a globally stable order (by variant ID, the same
+// order checkout uses) so concurrent checkouts/cancels cannot deadlock.
+// Purchasability is deliberately not re-checked: a cancelled order returns
+// stock even if the product or store was deactivated after checkout. A
+// variant that no longer exists (soft-deleted since checkout) is skipped
+// instead of failing the cancellation.
+func restoreOrderStock(ctx context.Context, tx *gorm.DB, orderID uuid.UUID) error {
+	var items []entity.OrderItem
+	if err := tx.WithContext(ctx).Where("order_id = ?", orderID).Find(&items).Error; err != nil {
+		return err
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].VariantID.String() < items[j].VariantID.String()
+	})
+
+	for _, item := range items {
+		var variant entity.ProductVariant
+		err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&variant, "id = ?", item.VariantID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&entity.ProductVariant{}).
+			Where("id = ?", variant.ID).
+			Update("stock", gorm.Expr("stock + ?", item.Quantity)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
