@@ -21,6 +21,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&entity.Product{},
 		&entity.ProductVariant{},
 		&entity.ProductImage{},
+		&entity.Address{},
 	)
 }
 

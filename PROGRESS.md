@@ -3,8 +3,8 @@
 > Backend e-commerce API (alpha) · Go · Fiber v3 · GORM · PostgreSQL · Redis · SMTP.
 
 ## Status saat ini
-- **Selesai/aktif:** Health check; Auth (signup dengan proteksi pending session, verify-otp, resend-otp, login, refresh token dengan rotasi, logout/revoke session via blacklist); middleware dasar JWT stateless + RBAC (`RequireAuth` aktif di logout dan endpoint user); modul user dengan `GET /users/me` (baca profil dari DB, tanpa field sensitif), `PATCH /users/me` (ubah nama/telepon), serta `PUT`/`DELETE /users/me/avatar` (upload/ganti/hapus foto profil, penyimpanan lokal `storage/uploads/avatars/` disajikan publik via `/uploads/...`, validasi ukuran 2 MB & magic bytes JPEG/PNG/WebP, invalidasi cache profil); **Store** (daftar toko, kelola toko sendiri, upload/hapus logo & banner, approve/reject oleh admin — role buyer↔seller naik-turun otomatis); **Category** (CRUD admin hierarkis dengan proteksi cycle & guard anak/produk, baca kategori aktif untuk seller); **Product** (buat produk dengan varian, CRUD milik sendiri dengan guard ownership, manajemen varian — termasuk recompute `min_price`/`max_price` — serta upload/ganti/hapus foto produk dengan satu primary yang otomatis dipindah, maks. 10 foto & 3 MB per foto); **Katalog publik** (`GET /products` Bearer — hanya produk aktif dari toko aktif di kategori aktif dengan minimal satu varian aktif; filter `store_id`/`category_id`/`search` pada nama, pagination, tanpa preload varian/gambar; `GET /products/:id` untuk produk katalog-visible terbuka bagi semua user login dengan varian aktif saja, sedangkan pemilik/admin tetap melihat produk secara penuh).
-- **Belum:** alamat user (address), cart, order, dan ganti password (sisa scope MVP — lihat [Scope MVP portofolio](#scope-mvp-portofolio-terkunci)); forgot/reset password adalah stretch; payment gateway, shipment, voucher, wallet, campaign, review, chat, notification masuk roadmap.
+- **Selesai/aktif:** Health check; Auth (signup dengan proteksi pending session, verify-otp, resend-otp, login, refresh token dengan rotasi, logout/revoke session via blacklist); middleware dasar JWT stateless + RBAC (`RequireAuth` aktif di logout dan endpoint user); modul user dengan `GET /users/me` (baca profil dari DB, tanpa field sensitif), `PATCH /users/me` (ubah nama/telepon), serta `PUT`/`DELETE /users/me/avatar` (upload/ganti/hapus foto profil, penyimpanan lokal `storage/uploads/avatars/` disajikan publik via `/uploads/...`, validasi ukuran 2 MB & magic bytes JPEG/PNG/WebP, invalidasi cache profil); **Store** (daftar toko, kelola toko sendiri, upload/hapus logo & banner, approve/reject oleh admin — role buyer↔seller naik-turun otomatis); **Category** (CRUD admin hierarkis dengan proteksi cycle & guard anak/produk, baca kategori aktif untuk seller); **Product** (buat produk dengan varian, CRUD milik sendiri dengan guard ownership, manajemen varian — termasuk recompute `min_price`/`max_price` — serta upload/ganti/hapus foto produk dengan satu primary yang otomatis dipindah, maks. 10 foto & 3 MB per foto); **Katalog publik** (`GET /products` Bearer — hanya produk aktif dari toko aktif di kategori aktif dengan minimal satu varian aktif; filter `store_id`/`category_id`/`search` pada nama, pagination, tanpa preload varian/gambar; `GET /products/:id` untuk produk katalog-visible terbuka bagi semua user login dengan varian aktif saja, sedangkan pemilik/admin tetap melihat produk secara penuh); **Address** (CRUD alamat milik sendiri — `GET/POST/PATCH/DELETE /addresses` — dengan tepat satu `is_default`: alamat pertama otomatis default, pindah default via `PATCH is_default:true`, hapus default ditolak 409 selama masih ada alamat lain kecuali satu-satunya alamat; field termasuk `district` wajib untuk snapshot order).
+- **Belum:** cart, order, dan ganti password (sisa scope MVP — lihat [Scope MVP portofolio](#scope-mvp-portofolio-terkunci)); forgot/reset password adalah stretch; payment gateway, shipment, voucher, wallet, campaign, review, chat, notification masuk roadmap.
 
 ## Endpoint aktif (`/api/v1`)
 - `GET /health`
@@ -39,6 +39,12 @@ Product:
 - `PATCH /products/:id/images/:imageId` · `DELETE /products/:id/images/:imageId` (Bearer Auth, pemilik)
 - `GET /uploads/products/<file>` (Public) — foto produk
 
+Address:
+- `GET /addresses` (Bearer Auth) — list alamat milik sendiri (pagination; default pertama)
+- `POST /addresses` (Bearer Auth) — tambah alamat (alamat pertama otomatis default)
+- `PATCH /addresses/:id` (Bearer Auth, pemilik) — ubah alamat / pindah default (`is_default:true`)
+- `DELETE /addresses/:id` (Bearer Auth, pemilik) — hapus alamat (default ditolak 409 bila masih ada alamat lain)
+
 ## Scope MVP portofolio (terkunci)
 
 > Target mulai melamar kerja: minggu ini (per 2026-12-14). Scope proyek dibekukan agar satu alur demo yang utuh selesai dan bisa dipakai melamar. Fitur di luar daftar di bawah tidak dikerjakan sebelum MVP selesai; ide baru yang muncul ditulis ke roadmap, bukan langsung dikerjakan.
@@ -54,12 +60,11 @@ Product:
 
 **Sisa langkah MVP (urut pengerjaan):**
 
-1. **Address** — `GET/POST/PATCH/DELETE /addresses` untuk alamat milik sendiri; tepat satu alamat `is_default` (alamat pertama otomatis default, menetapkan default baru melepas yang lama).
-2. **Cart** — `GET /cart`, `POST /cart/items`, `PATCH /cart/items/:id`, `DELETE /cart/items/:id`, `DELETE /cart`. Validasi varian aktif dan qty ≤ stok. Stok belum dikurangi di tahap ini.
-3. **Order: checkout, list & detail** — `POST /orders` dengan `{address_id}`; transaksi checkout + pengosongan cart; `GET /orders` & `GET /orders/:id` untuk buyer, `GET /seller/orders` & detailnya untuk seller. Status order: `pending_payment`, `paid`, `shipped`, `completed`, `cancelled`.
-4. **Order: transisi status** — seller/admin konfirmasi pembayaran (`pending_payment → paid`, catat `paid_at`), seller `ship` (`paid → shipped`), buyer `complete` (`shipped → completed`), buyer/seller `cancel` sebelum dikirim dengan stok dikembalikan dalam transaksi dan cancel ganda ditolak. Test integrasi checkout dan cancel-restore dikerjakan pada langkah ini.
-5. **Ganti password** — `POST /auth/change-password` (Bearer Auth): verifikasi password lama, validasi password baru mengikuti aturan signup yang sudah ada, update hash.
-6. **Packaging portofolio** — README: status bukan lagi alpha, alur demo, keputusan desain di atas, dan roadmap yang dibekukan. Koleksi Postman masuk repo tanpa data sensitif. Verifikasi akhir `go build ./...`, `go vet ./...`, dan test yang ada.
+1. **Cart** — `GET /cart`, `POST /cart/items`, `PATCH /cart/items/:id`, `DELETE /cart/items/:id`, `DELETE /cart`. Validasi varian aktif dan qty ≤ stok. Stok belum dikurangi di tahap ini.
+2. **Order: checkout, list & detail** — `POST /orders` dengan `{address_id}`; transaksi checkout + pengosongan cart; `GET /orders` & `GET /orders/:id` untuk buyer, `GET /seller/orders` & detailnya untuk seller. Status order: `pending_payment`, `paid`, `shipped`, `completed`, `cancelled`.
+3. **Order: transisi status** — seller/admin konfirmasi pembayaran (`pending_payment → paid`, catat `paid_at`), seller `ship` (`paid → shipped`), buyer `complete` (`shipped → completed`), buyer/seller `cancel` sebelum dikirim dengan stok dikembalikan dalam transaksi dan cancel ganda ditolak. Test integrasi checkout dan cancel-restore dikerjakan pada langkah ini.
+4. **Ganti password** — `POST /auth/change-password` (Bearer Auth): verifikasi password lama, validasi password baru mengikuti aturan signup yang sudah ada, update hash.
+5. **Packaging portofolio** — README: status bukan lagi alpha, alur demo, keputusan desain di atas, dan roadmap yang dibekukan. Koleksi Postman masuk repo tanpa data sensitif. Verifikasi akhir `go build ./...`, `go vet ./...`, dan test yang ada.
 
 **Aturan pengerjaan:**
 
@@ -77,7 +82,7 @@ Urut prioritas. Dengan target melamar minggu ini, stretch diasumsikan dipotong k
 
 ## Roadmap (dibekukan, bukan blocker MVP)
 
-- Payment gateway sungguhan (gantikan konfirmasi manual di langkah 5).
+- Payment gateway sungguhan (gantikan konfirmasi pembayaran manual).
 - Shipment: hitung ongkir & resi (saat ini status dikirim manual oleh seller).
 - Voucher/promo, wallet, campaign.
 - Review/rating, chat, notification.
