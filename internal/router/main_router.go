@@ -14,6 +14,7 @@ func SetupRoutes(
 	productController *controller.ProductController,
 	addressController *controller.AddressController,
 	cartController *controller.CartController,
+	orderController *controller.OrderController,
 	requireAuth fiber.Handler,
 	requireAdmin fiber.Handler,
 ) {
@@ -25,4 +26,5 @@ func SetupRoutes(
 	SetupProductRoutes(apiV1, productController, requireAuth)
 	SetupAddressRoutes(apiV1, addressController, requireAuth)
 	SetupCartRoutes(apiV1, cartController, requireAuth)
+	SetupOrderRoutes(apiV1, orderController, requireAuth)
 }

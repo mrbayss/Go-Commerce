@@ -23,6 +23,8 @@ func AutoMigrate(db *gorm.DB) error {
 		&entity.ProductImage{},
 		&entity.Address{},
 		&entity.CartItem{},
+		&entity.Order{},
+		&entity.OrderItem{},
 	)
 }
 
