@@ -4,7 +4,7 @@
 
 ## Status saat ini
 - **Selesai/aktif:** Health check; Auth (signup dengan proteksi pending session, verify-otp, resend-otp, login, refresh token dengan rotasi, logout/revoke session via blacklist); middleware dasar JWT stateless + RBAC (`RequireAuth` aktif di logout dan endpoint user); modul user dengan `GET /users/me` (baca profil dari DB, tanpa field sensitif), `PATCH /users/me` (ubah nama/telepon), serta `PUT`/`DELETE /users/me/avatar` (upload/ganti/hapus foto profil, penyimpanan lokal `storage/uploads/avatars/` disajikan publik via `/uploads/...`, validasi ukuran 2 MB & magic bytes JPEG/PNG/WebP, invalidasi cache profil); **Store** (daftar toko, kelola toko sendiri, upload/hapus logo & banner, approve/reject oleh admin — role buyer↔seller naik-turun otomatis); **Category** (CRUD admin hierarkis dengan proteksi cycle & guard anak/produk, baca kategori aktif untuk seller); **Product** (buat produk dengan varian, CRUD milik sendiri dengan guard ownership, manajemen varian — termasuk recompute `min_price`/`max_price` — serta upload/ganti/hapus foto produk dengan satu primary yang otomatis dipindah, maks. 10 foto & 3 MB per foto).
-- **Belum:** Ganti password; forgot/reset password; alamat user (address), cart, order, payment, shipment, voucher, wallet, campaign, review, chat, notification.
+- **Belum:** katalog publik untuk buyer, alamat user (address), cart, order, dan ganti password (sisa scope MVP — lihat [Scope MVP portofolio](#scope-mvp-portofolio-terkunci)); forgot/reset password adalah stretch; payment gateway, shipment, voucher, wallet, campaign, review, chat, notification masuk roadmap.
 
 ## Endpoint aktif (`/api/v1`)
 - `GET /health`
@@ -38,9 +38,49 @@ Product:
 - `PATCH /products/:id/images/:imageId` · `DELETE /products/:id/images/:imageId` (Bearer Auth, pemilik)
 - `GET /uploads/products/<file>` (Public) — foto produk
 
-## Berikutnya (arah besar)
-- Ganti password, lalu forgot/reset password.
-- Alamat user (address) lalu cart, order, payment, shipment, voucher, wallet, campaign, review, chat, notification.
-- Pasang guard auth ke endpoint saat domain dikerjakan; test & perapihan migrasi seperlunya.
+## Scope MVP portofolio (terkunci)
 
-*Last updated: 2026-11-21*
+> Target mulai melamar kerja: minggu ini (per 2026-12-14). Scope proyek dibekukan agar satu alur demo yang utuh selesai dan bisa dipakai melamar. Fitur di luar daftar di bawah tidak dikerjakan sebelum MVP selesai; ide baru yang muncul ditulis ke roadmap, bukan langsung dikerjakan.
+
+**Kriteria selesai MVP:** satu alur demo berjalan dari awal sampai akhir — user daftar & login → admin approve toko → seller/admin buat kategori → seller buat produk + varian + foto → buyer browse katalog → buyer isi alamat → buyer masukkan produk ke cart → buyer checkout → seller konfirmasi pembayaran manual → seller kirim → buyer terima/selesaikan order. Cancel order sebelum dikirim mengembalikan stok.
+
+**Keputusan yang terkunci:**
+
+- Checkout di-split per toko: satu transaksi checkout membuat satu order per toko; bila satu toko gagal validasi stok, seluruh checkout rollback.
+- Pembayaran bersifat manual: transfer terjadi di luar sistem, lalu seller pemilik toko atau admin mengonfirmasi pembayaran (`pending_payment → paid`). Ini bukan integrasi payment gateway dan harus ditulis apa adanya di README.
+- Stok diverifikasi dan dikurangi saat checkout dalam transaksi (baris varian dikunci), bukan saat item ditambahkan ke cart. Harga order disnapshot ke `order_items` dari harga varian di server; total tidak pernah dipercaya dari client.
+- Snapshot alamat pengiriman disimpan di order (selain `address_id`) agar riwayat order tidak berubah saat user mengedit alamatnya.
+
+**Sisa langkah MVP (urut pengerjaan):**
+
+1. **Katalog publik untuk buyer** — `GET /products` (list produk aktif; filter `store_id`, `category_id`, `search`; pagination) dan `GET /products/:id` untuk produk aktif dapat diakses buyer. Endpoint seller yang sudah ada (`/products/me`, dst.) tidak berubah.
+2. **Address** — `GET/POST/PATCH/DELETE /addresses` untuk alamat milik sendiri; tepat satu alamat `is_default` (alamat pertama otomatis default, menetapkan default baru melepas yang lama).
+3. **Cart** — `GET /cart`, `POST /cart/items`, `PATCH /cart/items/:id`, `DELETE /cart/items/:id`, `DELETE /cart`. Validasi varian aktif dan qty ≤ stok. Stok belum dikurangi di tahap ini.
+4. **Order: checkout, list & detail** — `POST /orders` dengan `{address_id}`; transaksi checkout + pengosongan cart; `GET /orders` & `GET /orders/:id` untuk buyer, `GET /seller/orders` & detailnya untuk seller. Status order: `pending_payment`, `paid`, `shipped`, `completed`, `cancelled`.
+5. **Order: transisi status** — seller/admin konfirmasi pembayaran (`pending_payment → paid`, catat `paid_at`), seller `ship` (`paid → shipped`), buyer `complete` (`shipped → completed`), buyer/seller `cancel` sebelum dikirim dengan stok dikembalikan dalam transaksi dan cancel ganda ditolak. Test integrasi checkout dan cancel-restore dikerjakan pada langkah ini.
+6. **Ganti password** — `POST /auth/change-password` (Bearer Auth): verifikasi password lama, validasi password baru mengikuti aturan signup yang sudah ada, update hash.
+7. **Packaging portofolio** — README: status bukan lagi alpha, alur demo, keputusan desain di atas, dan roadmap yang dibekukan. Koleksi Postman masuk repo tanpa data sensitif. Verifikasi akhir `go build ./...`, `go vet ./...`, dan test yang ada.
+
+**Aturan pengerjaan:**
+
+- Satu langkah di atas = satu batch kerja. Tidak ada refactor/perapihan di tengah langkah, kecuali bug yang menghalangi langkah itu sendiri.
+- Pola wiring mengikuti domain yang sudah ada: `entity → repository → service → controller → router`, didaftarkan di AutoMigrate (`infrastructure/datastore/gorm.go`) dan `cmd/api/main.go`, guard auth mengikuti pola endpoint `/me` yang sudah ada.
+- Setiap langkah selesai: dicoba lewat Postman/curl (alur sukses + guard utama) dan bagian dokumen ini diperbarui.
+
+## Stretch (hanya setelah MVP + packaging selesai)
+
+Urut prioritas. Dengan target melamar minggu ini, stretch diasumsikan dipotong kecuali MVP selesai lebih cepat dari perkiraan.
+
+1. `docker-compose` untuk PostgreSQL + Redis agar reviewer mudah menjalankan proyek lokal.
+2. Forgot/reset password (menggunakan pola OTP/email yang sudah ada).
+3. Deploy demo publik.
+
+## Roadmap (dibekukan, bukan blocker MVP)
+
+- Payment gateway sungguhan (gantikan konfirmasi manual di langkah 5).
+- Shipment: hitung ongkir & resi (saat ini status dikirim manual oleh seller).
+- Voucher/promo, wallet, campaign.
+- Review/rating, chat, notification.
+- Refund.
+
+*Last updated: 2026-12-14*
