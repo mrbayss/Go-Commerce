@@ -57,6 +57,28 @@ func (pc *ProductController) ListMine(c fiber.Ctx) error {
 	return response.PaginatedResponse(c, "products retrieved successfully", items, page, limit, int(total))
 }
 
+// ListCatalog returns the buyer-visible catalog. The route guard already
+// requires a Bearer token; browsing needs no per-user identity.
+func (pc *ProductController) ListCatalog(c fiber.Ctx) error {
+	page, limit := pagination(c)
+
+	storeID, err := parseOptionalQueryUUID(c, "store_id", "invalid store id")
+	if err != nil {
+		return err
+	}
+	categoryID, err := parseOptionalQueryUUID(c, "category_id", "invalid category id")
+	if err != nil {
+		return err
+	}
+
+	items, total, err := pc.ProductService.ListCatalog(c.Context(), storeID, categoryID, c.Query("search"), page, limit)
+	if err != nil {
+		return err
+	}
+
+	return response.PaginatedResponse(c, "products retrieved successfully", items, page, limit, int(total))
+}
+
 func (pc *ProductController) Get(c fiber.Ctx) error {
 	userID, claims, err := middleware.AuthIdentity(c)
 	if err != nil {
@@ -272,6 +294,20 @@ func (pc *ProductController) DeleteImage(c fiber.Ctx) error {
 	}
 
 	return response.SuccessResponse(c, "image deleted successfully", res)
+}
+
+// parseOptionalQueryUUID parses an optional UUID query param: absent or
+// empty means no filter (nil), a malformed value is a 400.
+func parseOptionalQueryUUID(c fiber.Ctx, name, message string) (*uuid.UUID, error) {
+	raw := c.Query(name)
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, apperrors.Wrap(nil, http.StatusBadRequest, message)
+	}
+	return &id, nil
 }
 
 func parseProductID(c fiber.Ctx) (uuid.UUID, error) {

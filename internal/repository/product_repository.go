@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/mrbayss/Go-Commerce/internal/entity"
@@ -24,6 +25,7 @@ type ProductRepository interface {
 	CreateWithVariants(ctx context.Context, p *entity.Product, variants []entity.ProductVariant) (*entity.Product, error)
 	GetDetail(ctx context.Context, id uuid.UUID) (*entity.Product, error)
 	ListByStore(ctx context.Context, storeID uuid.UUID, page, limit int) ([]entity.Product, int64, error)
+	ListCatalog(ctx context.Context, storeID, categoryID *uuid.UUID, search string, page, limit int) ([]entity.Product, int64, error)
 	CountImages(ctx context.Context, productID uuid.UUID) (int64, error)
 	RecomputePriceRange(ctx context.Context, productID uuid.UUID) error
 	DeleteChildren(ctx context.Context, productID uuid.UUID) error
@@ -95,6 +97,45 @@ func (r *productRepository) ListByStore(ctx context.Context, storeID uuid.UUID, 
 		return nil, 0, err
 	}
 	return products, total, nil
+}
+
+// ListCatalog returns buyer-visible products only: active product from an
+// active store in an active category, with at least one active variant.
+// Variants/images are intentionally not preloaded (same as ListByStore);
+// price range comes from the product row itself.
+func (r *productRepository) ListCatalog(ctx context.Context, storeID, categoryID *uuid.UUID, search string, page, limit int) ([]entity.Product, int64, error) {
+	tx := r.db.WithContext(ctx).Model(&entity.Product{}).
+		Joins("JOIN stores ON stores.id = products.store_id AND stores.deleted_at IS NULL").
+		Joins("JOIN categories ON categories.id = products.category_id AND categories.deleted_at IS NULL").
+		Where("products.status = ? AND products.is_active = ?", entity.ProductStatusActive, true).
+		Where("stores.status = ?", entity.StoreStatusActive).
+		Where("categories.is_active = ?", true).
+		Where("EXISTS (SELECT 1 FROM product_variants pv WHERE pv.product_id = products.id AND pv.is_active = ? AND pv.deleted_at IS NULL)", true)
+	if storeID != nil {
+		tx = tx.Where("products.store_id = ?", *storeID)
+	}
+	if categoryID != nil {
+		tx = tx.Where("products.category_id = ?", *categoryID)
+	}
+	if search != "" {
+		tx = tx.Where("products.name ILIKE ? ESCAPE '\\'", "%"+escapeLikePattern(search)+"%")
+	}
+
+	var total int64
+	if err := tx.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	products := make([]entity.Product, 0)
+	if err := tx.Order("products.created_at DESC").Offset((page - 1) * limit).Limit(limit).Find(&products).Error; err != nil {
+		return nil, 0, err
+	}
+	return products, total, nil
+}
+
+// escapeLikePattern escapes LIKE wildcards so user input matches literally.
+func escapeLikePattern(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
 func (r *productRepository) CountImages(ctx context.Context, productID uuid.UUID) (int64, error) {

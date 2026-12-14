@@ -29,6 +29,7 @@ type ProductService interface {
 	Create(ctx context.Context, userID uuid.UUID, request model.CreateProductReq) (*model.ProductRes, error)
 	Get(ctx context.Context, userID uuid.UUID, isAdmin bool, productID uuid.UUID) (*model.ProductRes, error)
 	ListMine(ctx context.Context, userID uuid.UUID, page, limit int) ([]model.ProductRes, int64, error)
+	ListCatalog(ctx context.Context, storeID, categoryID *uuid.UUID, search string, page, limit int) ([]model.ProductRes, int64, error)
 	Update(ctx context.Context, userID, productID uuid.UUID, request model.UpdateProductReq) (*model.ProductRes, error)
 	Delete(ctx context.Context, userID, productID uuid.UUID) error
 	AddVariant(ctx context.Context, userID, productID uuid.UUID, request model.VariantReq) (*model.ProductRes, error)
@@ -172,15 +173,85 @@ func (ps *productService) Get(ctx context.Context, userID uuid.UUID, isAdmin boo
 		return nil, apperrors.Wrap(err, http.StatusInternalServerError, "failed to retrieve product")
 	}
 
-	if !isAdmin {
-		// 404 (not 403) for foreign products so their existence stays private.
-		store, err := ps.StoreRepo.GetByUserID(ctx, userID)
-		if err != nil || product.StoreID != store.ID {
-			return nil, apperrors.Wrap(nil, http.StatusNotFound, "product not found")
-		}
+	if isAdmin {
+		return productResponse(product), nil
 	}
 
-	return productResponse(product), nil
+	// Owner keeps full access regardless of catalog visibility.
+	store, err := ps.StoreRepo.GetByUserID(ctx, userID)
+	if err == nil && store.ID == product.StoreID {
+		return productResponse(product), nil
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		log.WithError(err).Error("failed to retrieve store")
+		return nil, apperrors.Wrap(err, http.StatusInternalServerError, "failed to retrieve product")
+	}
+
+	// Any other authenticated user (e.g. a buyer with no store) may only see
+	// products that are catalog-visible; everything else answers 404 so its
+	// existence stays private.
+	visible, err := ps.catalogVisible(ctx, log, product)
+	if err != nil {
+		return nil, err
+	}
+	if !visible {
+		return nil, apperrors.Wrap(nil, http.StatusNotFound, "product not found")
+	}
+
+	res := productResponse(product)
+	activeVariants := make([]model.VariantRes, 0, len(res.Variants))
+	for _, v := range res.Variants {
+		if v.IsActive {
+			activeVariants = append(activeVariants, v)
+		}
+	}
+	res.Variants = activeVariants
+	return res, nil
+}
+
+// catalogVisible reports whether a product meets every catalog rule: active
+// product, active store, active category, and at least one active variant.
+// A store/category that cannot be found simply hides the product (false);
+// only unexpected lookup failures are returned as errors (500).
+func (ps *productService) catalogVisible(ctx context.Context, log *logrus.Entry, product *entity.Product) (bool, error) {
+	if product.Status != entity.ProductStatusActive || !product.IsActive {
+		return false, nil
+	}
+
+	hasActiveVariant := false
+	for _, v := range product.Variants {
+		if v.IsActive {
+			hasActiveVariant = true
+			break
+		}
+	}
+	if !hasActiveVariant {
+		return false, nil
+	}
+
+	store, err := ps.StoreRepo.GetByID(ctx, product.StoreID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		log.WithError(err).Error("failed to retrieve store")
+		return false, apperrors.Wrap(err, http.StatusInternalServerError, "failed to retrieve product")
+	}
+	if store.Status != entity.StoreStatusActive {
+		return false, nil
+	}
+
+	// GetActiveByID excludes inactive categories, so both a missing and an
+	// inactive category hide the product.
+	if _, err := ps.CatRepo.GetActiveByID(ctx, product.CategoryID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		log.WithError(err).Error("failed to retrieve category")
+		return false, apperrors.Wrap(err, http.StatusInternalServerError, "failed to retrieve product")
+	}
+
+	return true, nil
 }
 
 func (ps *productService) ListMine(ctx context.Context, userID uuid.UUID, page, limit int) ([]model.ProductRes, int64, error) {
@@ -192,6 +263,25 @@ func (ps *productService) ListMine(ctx context.Context, userID uuid.UUID, page, 
 	}
 
 	products, total, err := ps.ProductRepo.ListByStore(ctx, store.ID, page, limit)
+	if err != nil {
+		log.WithError(err).Error("failed to list products")
+		return nil, 0, apperrors.Wrap(err, http.StatusInternalServerError, "failed to list products")
+	}
+
+	res := make([]model.ProductRes, 0, len(products))
+	for i := range products {
+		res = append(res, *productResponse(&products[i]))
+	}
+	return res, total, nil
+}
+
+// ListCatalog returns the buyer-visible catalog (strict visibility rules are
+// enforced in the repository query). No ownership check: any authenticated
+// user may browse it.
+func (ps *productService) ListCatalog(ctx context.Context, storeID, categoryID *uuid.UUID, search string, page, limit int) ([]model.ProductRes, int64, error) {
+	log := serviceLogger(ctx, ps.Log, "ListCatalog")
+
+	products, total, err := ps.ProductRepo.ListCatalog(ctx, storeID, categoryID, strings.TrimSpace(search), page, limit)
 	if err != nil {
 		log.WithError(err).Error("failed to list products")
 		return nil, 0, apperrors.Wrap(err, http.StatusInternalServerError, "failed to list products")

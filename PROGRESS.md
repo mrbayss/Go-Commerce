@@ -3,8 +3,8 @@
 > Backend e-commerce API (alpha) · Go · Fiber v3 · GORM · PostgreSQL · Redis · SMTP.
 
 ## Status saat ini
-- **Selesai/aktif:** Health check; Auth (signup dengan proteksi pending session, verify-otp, resend-otp, login, refresh token dengan rotasi, logout/revoke session via blacklist); middleware dasar JWT stateless + RBAC (`RequireAuth` aktif di logout dan endpoint user); modul user dengan `GET /users/me` (baca profil dari DB, tanpa field sensitif), `PATCH /users/me` (ubah nama/telepon), serta `PUT`/`DELETE /users/me/avatar` (upload/ganti/hapus foto profil, penyimpanan lokal `storage/uploads/avatars/` disajikan publik via `/uploads/...`, validasi ukuran 2 MB & magic bytes JPEG/PNG/WebP, invalidasi cache profil); **Store** (daftar toko, kelola toko sendiri, upload/hapus logo & banner, approve/reject oleh admin — role buyer↔seller naik-turun otomatis); **Category** (CRUD admin hierarkis dengan proteksi cycle & guard anak/produk, baca kategori aktif untuk seller); **Product** (buat produk dengan varian, CRUD milik sendiri dengan guard ownership, manajemen varian — termasuk recompute `min_price`/`max_price` — serta upload/ganti/hapus foto produk dengan satu primary yang otomatis dipindah, maks. 10 foto & 3 MB per foto).
-- **Belum:** katalog publik untuk buyer, alamat user (address), cart, order, dan ganti password (sisa scope MVP — lihat [Scope MVP portofolio](#scope-mvp-portofolio-terkunci)); forgot/reset password adalah stretch; payment gateway, shipment, voucher, wallet, campaign, review, chat, notification masuk roadmap.
+- **Selesai/aktif:** Health check; Auth (signup dengan proteksi pending session, verify-otp, resend-otp, login, refresh token dengan rotasi, logout/revoke session via blacklist); middleware dasar JWT stateless + RBAC (`RequireAuth` aktif di logout dan endpoint user); modul user dengan `GET /users/me` (baca profil dari DB, tanpa field sensitif), `PATCH /users/me` (ubah nama/telepon), serta `PUT`/`DELETE /users/me/avatar` (upload/ganti/hapus foto profil, penyimpanan lokal `storage/uploads/avatars/` disajikan publik via `/uploads/...`, validasi ukuran 2 MB & magic bytes JPEG/PNG/WebP, invalidasi cache profil); **Store** (daftar toko, kelola toko sendiri, upload/hapus logo & banner, approve/reject oleh admin — role buyer↔seller naik-turun otomatis); **Category** (CRUD admin hierarkis dengan proteksi cycle & guard anak/produk, baca kategori aktif untuk seller); **Product** (buat produk dengan varian, CRUD milik sendiri dengan guard ownership, manajemen varian — termasuk recompute `min_price`/`max_price` — serta upload/ganti/hapus foto produk dengan satu primary yang otomatis dipindah, maks. 10 foto & 3 MB per foto); **Katalog publik** (`GET /products` Bearer — hanya produk aktif dari toko aktif di kategori aktif dengan minimal satu varian aktif; filter `store_id`/`category_id`/`search` pada nama, pagination, tanpa preload varian/gambar; `GET /products/:id` untuk produk katalog-visible terbuka bagi semua user login dengan varian aktif saja, sedangkan pemilik/admin tetap melihat produk secara penuh).
+- **Belum:** alamat user (address), cart, order, dan ganti password (sisa scope MVP — lihat [Scope MVP portofolio](#scope-mvp-portofolio-terkunci)); forgot/reset password adalah stretch; payment gateway, shipment, voucher, wallet, campaign, review, chat, notification masuk roadmap.
 
 ## Endpoint aktif (`/api/v1`)
 - `GET /health`
@@ -30,8 +30,9 @@ Category:
 
 Product:
 - `POST /products` (Bearer Auth, toko active) — produk + minimal 1 varian
+- `GET /products` (Bearer Auth) — katalog: produk aktif dari toko aktif di kategori aktif dengan minimal satu varian aktif; filter `store_id`, `category_id`, `search` (nama); pagination
 - `GET /products/me` (Bearer Auth) — produk milik seller
-- `GET /products/:id` (Bearer Auth; pemilik atau admin)
+- `GET /products/:id` (Bearer Auth; pemilik/admin: semua produk, user login lain: hanya produk katalog-visible dengan varian aktif saja)
 - `PATCH /products/:id` · `DELETE /products/:id` (Bearer Auth, pemilik)
 - `POST /products/:id/variants` · `PATCH /products/:id/variants/:variantId` · `DELETE /products/:id/variants/:variantId` (Bearer Auth, pemilik)
 - `POST /products/:id/images` (Bearer Auth, pemilik, multipart field `image`)
@@ -53,13 +54,12 @@ Product:
 
 **Sisa langkah MVP (urut pengerjaan):**
 
-1. **Katalog publik untuk buyer** — `GET /products` (list produk aktif; filter `store_id`, `category_id`, `search`; pagination) dan `GET /products/:id` untuk produk aktif dapat diakses buyer. Endpoint seller yang sudah ada (`/products/me`, dst.) tidak berubah.
-2. **Address** — `GET/POST/PATCH/DELETE /addresses` untuk alamat milik sendiri; tepat satu alamat `is_default` (alamat pertama otomatis default, menetapkan default baru melepas yang lama).
-3. **Cart** — `GET /cart`, `POST /cart/items`, `PATCH /cart/items/:id`, `DELETE /cart/items/:id`, `DELETE /cart`. Validasi varian aktif dan qty ≤ stok. Stok belum dikurangi di tahap ini.
-4. **Order: checkout, list & detail** — `POST /orders` dengan `{address_id}`; transaksi checkout + pengosongan cart; `GET /orders` & `GET /orders/:id` untuk buyer, `GET /seller/orders` & detailnya untuk seller. Status order: `pending_payment`, `paid`, `shipped`, `completed`, `cancelled`.
-5. **Order: transisi status** — seller/admin konfirmasi pembayaran (`pending_payment → paid`, catat `paid_at`), seller `ship` (`paid → shipped`), buyer `complete` (`shipped → completed`), buyer/seller `cancel` sebelum dikirim dengan stok dikembalikan dalam transaksi dan cancel ganda ditolak. Test integrasi checkout dan cancel-restore dikerjakan pada langkah ini.
-6. **Ganti password** — `POST /auth/change-password` (Bearer Auth): verifikasi password lama, validasi password baru mengikuti aturan signup yang sudah ada, update hash.
-7. **Packaging portofolio** — README: status bukan lagi alpha, alur demo, keputusan desain di atas, dan roadmap yang dibekukan. Koleksi Postman masuk repo tanpa data sensitif. Verifikasi akhir `go build ./...`, `go vet ./...`, dan test yang ada.
+1. **Address** — `GET/POST/PATCH/DELETE /addresses` untuk alamat milik sendiri; tepat satu alamat `is_default` (alamat pertama otomatis default, menetapkan default baru melepas yang lama).
+2. **Cart** — `GET /cart`, `POST /cart/items`, `PATCH /cart/items/:id`, `DELETE /cart/items/:id`, `DELETE /cart`. Validasi varian aktif dan qty ≤ stok. Stok belum dikurangi di tahap ini.
+3. **Order: checkout, list & detail** — `POST /orders` dengan `{address_id}`; transaksi checkout + pengosongan cart; `GET /orders` & `GET /orders/:id` untuk buyer, `GET /seller/orders` & detailnya untuk seller. Status order: `pending_payment`, `paid`, `shipped`, `completed`, `cancelled`.
+4. **Order: transisi status** — seller/admin konfirmasi pembayaran (`pending_payment → paid`, catat `paid_at`), seller `ship` (`paid → shipped`), buyer `complete` (`shipped → completed`), buyer/seller `cancel` sebelum dikirim dengan stok dikembalikan dalam transaksi dan cancel ganda ditolak. Test integrasi checkout dan cancel-restore dikerjakan pada langkah ini.
+5. **Ganti password** — `POST /auth/change-password` (Bearer Auth): verifikasi password lama, validasi password baru mengikuti aturan signup yang sudah ada, update hash.
+6. **Packaging portofolio** — README: status bukan lagi alpha, alur demo, keputusan desain di atas, dan roadmap yang dibekukan. Koleksi Postman masuk repo tanpa data sensitif. Verifikasi akhir `go build ./...`, `go vet ./...`, dan test yang ada.
 
 **Aturan pengerjaan:**
 

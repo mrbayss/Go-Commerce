@@ -10,6 +10,7 @@ import (
 func SetupProductRoutes(api fiber.Router, pc *controller.ProductController, requireAuth fiber.Handler) {
 	products := api.Group("/products")
 	products.Post("", requireAuth, pc.Create)
+	products.Get("", requireAuth, pc.ListCatalog) // buyer-visible catalog
 	products.Get("/me", requireAuth, pc.ListMine)
 	products.Get("/:id", requireAuth, pc.Get)
 	products.Patch("/:id", requireAuth, pc.Update)
