@@ -65,6 +65,7 @@ func main() {
 	categoryRepo := repository.NewCategoryRepository(database)
 	productRepo := repository.NewProductRepository(database)
 	addressRepo := repository.NewAddressRepository(database)
+	cartRepo := repository.NewCartRepository(database)
 
 	// service
 	authService := service.NewAuthService(
@@ -83,6 +84,7 @@ func main() {
 	categoryService := service.NewCategoryService(categoryRepo, log, validator.Validator)
 	productService := service.NewProductService(productRepo, storeRepo, categoryRepo, log, validator.Validator, cfg.Upload.Dir, cfg.Product.MaxImageSize, cfg.Product.MaxImagesPerProduct)
 	addressService := service.NewAddressService(addressRepo, log, validator.Validator)
+	cartService := service.NewCartService(cartRepo, log, validator.Validator)
 
 	// controller
 	authController := controller.NewAuthController(authService)
@@ -91,6 +93,7 @@ func main() {
 	categoryController := controller.NewCategoryController(categoryService)
 	productController := controller.NewProductController(productService)
 	addressController := controller.NewAddressController(addressService)
+	cartController := controller.NewCartController(cartService)
 
 	// HTTP server
 	appInstance := app.NewFiber(cfg, log, validator)
@@ -108,6 +111,7 @@ func main() {
 		categoryController,
 		productController,
 		addressController,
+		cartController,
 		authMiddleware,
 		requireAdmin,
 	)
