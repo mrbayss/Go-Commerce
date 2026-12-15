@@ -195,3 +195,8 @@ type OtpData struct {
 	Code    string `json:"-"`
 	Expired int
 }
+
+// PasswordChangedData payload for password_changed template.
+type PasswordChangedData struct {
+	ChangedAt string
+}

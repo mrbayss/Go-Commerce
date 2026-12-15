@@ -66,7 +66,7 @@ func FormatValidationError(fe validator.FieldError) string {
 	case "id_phone":
 		return fmt.Sprintf("%s must be a valid Indonesian phone number starting with 62", field)
 	case "password":
-		return fmt.Sprintf("%s must contain uppercase, lowercase, numbers, symbols, and no spaces", field)
+		return fmt.Sprintf("%s must contain uppercase, lowercase, numbers, symbols, no spaces, and at most 72 bytes", field)
 	default:
 		return fe.Error()
 	}
@@ -80,12 +80,19 @@ func validateIDPhone(fl validator.FieldLevel) bool {
 }
 
 // validatePassword:
-// 1. Uppercase and lowercase letters
-// 2. Numbers
-// 3. Symbols
-// 4. No whitespace
+// 1. At most 72 bytes (bcrypt only uses the first 72 bytes)
+// 2. Uppercase and lowercase letters
+// 3. Numbers
+// 4. Symbols
+// 5. No whitespace
 func validatePassword(fl validator.FieldLevel) bool {
 	pass := fl.Field().String()
+
+	// The max=72 tag counts runes, but bcrypt's limit is 72 bytes, so
+	// multi-byte characters need an explicit byte-length check.
+	if len(pass) > 72 {
+		return false
+	}
 
 	var (
 		hasUpper  bool

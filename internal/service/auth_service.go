@@ -32,6 +32,7 @@ type AuthService interface {
 	Login(ctx context.Context, request model.LoginReq) (*model.TokenPairRes, error)
 	RefreshToken(ctx context.Context, request model.RefreshTokenReq) (*model.TokenPairRes, error)
 	Logout(ctx context.Context, userID uuid.UUID, sessionID string, exp *jwt.NumericDate) error
+	ChangePassword(ctx context.Context, userID uuid.UUID, sessionID string, request model.ChangePasswordReq) error
 }
 
 type authService struct {
@@ -466,6 +467,128 @@ func (as *authService) Logout(ctx context.Context, userID uuid.UUID, sessionID s
 		log.WithError(err).Warn("failed to revoke session from redis")
 	}
 
+	return nil
+}
+
+func (as *authService) ChangePassword(ctx context.Context, userID uuid.UUID, sessionID string, request model.ChangePasswordReq) error {
+	log := serviceLogger(ctx, as.Log, "ChangePassword").WithField("user_id", userID.String())
+
+	if err := validateStruct(log, as.Validation, request); err != nil {
+		return err
+	}
+
+	user, err := as.AuthRepo.GetByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			log.Warn("user not found")
+			return apperrors.Wrap(nil, http.StatusNotFound, "user not found")
+		}
+		log.WithError(err).Error("failed to retrieve user")
+		return apperrors.Wrap(err, http.StatusInternalServerError, "failed to retrieve user")
+	}
+	if !user.IsActive {
+		log.Warn("user account is inactive")
+		return apperrors.Wrap(nil, http.StatusForbidden, "account is inactive")
+	}
+
+	// Accounts without a password hash cannot re-authenticate. Answer like a
+	// wrong old password so account details are not leaked.
+	if user.PasswordHash == nil {
+		log.Warn("user has no password hash")
+		return apperrors.Wrap(nil, http.StatusUnauthorized, "old password is wrong")
+	}
+
+	if err := bcrypt.CompareHashAndPassword([]byte(*user.PasswordHash), []byte(request.OldPassword)); err != nil {
+		log.Warn("old password is wrong")
+		return apperrors.Wrap(nil, http.StatusUnauthorized, "old password is wrong")
+	}
+
+	// bcrypt salts every hash, so compare the new password against the current
+	// hash instead of comparing hashes directly.
+	if bcrypt.CompareHashAndPassword([]byte(*user.PasswordHash), []byte(request.NewPassword)) == nil {
+		log.Warn("new password is the same as the old password")
+		return apperrors.Wrap(nil, http.StatusUnprocessableEntity, "new password must be different from the old password")
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(request.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		log.WithError(err).Error("failed to hash password")
+		return apperrors.Wrap(err, http.StatusInternalServerError, "failed to hash password")
+	}
+
+	updated, err := as.AuthRepo.UpdatePasswordIfHashMatches(ctx, userID, *user.PasswordHash, string(hash))
+	if err != nil {
+		log.WithError(err).Error("failed to update password")
+		return apperrors.Wrap(err, http.StatusInternalServerError, "failed to update password")
+	}
+	if !updated {
+		log.Warn("password was changed concurrently")
+		return apperrors.Wrap(nil, http.StatusConflict, "password was changed concurrently, please try again")
+	}
+
+	if err := cache.Del(ctx, as.Redis, profileCacheKey(userID)); err != nil {
+		log.WithError(err).Warn("failed to invalidate user profile cache")
+	}
+
+	// The password is already changed, so the notification is still sent even
+	// when session revocation below fails.
+	go func() {
+		mailCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+
+		if err := as.Mail.SendTemplate(mailCtx, []string{user.Email}, "GoCommerce Password Changed", "password_changed.html", mailer.PasswordChangedData{
+			ChangedAt: time.Now().Format("02 January 2006 15:04 MST"),
+		}); err != nil {
+			log.WithError(err).Error("failed to send password changed email (async)")
+		}
+	}()
+
+	if err := as.revokeUserSessions(ctx, log, userID, sessionID); err != nil {
+		log.WithError(err).Error("failed to revoke user sessions after password change")
+		return apperrors.Wrap(err, http.StatusServiceUnavailable, "password updated but failed to revoke sessions, please login again")
+	}
+
+	log.Info("password changed and all sessions revoked")
+	return nil
+}
+
+// revokeUserSessions deletes every refresh session of the user and blacklists
+// their session IDs, so already-issued access tokens are rejected too. SCAN is
+// not atomic: a login that happens concurrently may survive this sweep.
+func (as *authService) revokeUserSessions(ctx context.Context, log *logrus.Entry, userID uuid.UUID, currentSessionID string) error {
+	prefix := "session:" + userID.String() + ":"
+
+	iter := as.Redis.Scan(ctx, 0, prefix+"*", 100).Iterator()
+	sessionIDs := make(map[string]struct{})
+	for iter.Next(ctx) {
+		sessionIDs[strings.TrimPrefix(iter.Val(), prefix)] = struct{}{}
+	}
+	if err := iter.Err(); err != nil {
+		return err
+	}
+
+	// Include the current session explicitly in case it is no longer in Redis.
+	if currentSessionID != "" {
+		sessionIDs[currentSessionID] = struct{}{}
+	}
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+
+	// The blacklist only has to outlive access tokens; refresh tokens die with
+	// their session key. One minute covers clock skew.
+	ttl := as.Tokenizer.AccessExpiry() + time.Minute
+
+	pipe := as.Redis.Pipeline()
+	for sessionID := range sessionIDs {
+		pipe.Del(ctx, prefix+sessionID)
+		pipe.Set(ctx, "blacklist:session:"+sessionID, "revoked", ttl)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return err
+	}
+
+	log.WithField("revoked_sessions", len(sessionIDs)).Info("revoked user sessions")
 	return nil
 }
 

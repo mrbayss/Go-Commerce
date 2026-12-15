@@ -57,6 +57,7 @@ type Tokenizer interface {
 	GenerateTokenPair(payload UserClaims) (*TokenPair, error)
 	ValidateAccessToken(tokenString string) (*Claims, error)
 	ValidateRefreshToken(tokenString string) (*Claims, error)
+	AccessExpiry() time.Duration
 	RefreshExpiry() time.Duration
 }
 
@@ -89,6 +90,10 @@ func NewTokenizer(cfg Config) (Tokenizer, error) {
 		accessExpiry:  accessExpiry,
 		refreshExpiry: refreshExpiry,
 	}, nil
+}
+
+func (t *tokenizer) AccessExpiry() time.Duration {
+	return t.accessExpiry
 }
 
 func (t *tokenizer) RefreshExpiry() time.Duration {

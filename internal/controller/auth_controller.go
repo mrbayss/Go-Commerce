@@ -100,3 +100,21 @@ func (ac *AuthController) Logout(c fiber.Ctx) error {
 
 	return response.SuccessResponse(c, "logout successful", nil)
 }
+
+func (ac *AuthController) ChangePassword(c fiber.Ctx) error {
+	var request model.ChangePasswordReq
+	if err := c.Bind().Body(&request); err != nil {
+		return err
+	}
+
+	userID, claims, err := middleware.AuthIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	if err := ac.AuthService.ChangePassword(c.Context(), userID, claims.SessionID, request); err != nil {
+		return err
+	}
+
+	return response.SuccessResponse(c, "password changed successfully, please login again", nil)
+}

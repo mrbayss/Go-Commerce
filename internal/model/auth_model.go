@@ -44,3 +44,8 @@ type LoginReq struct {
 type RefreshTokenReq struct {
 	RefreshToken string `json:"refresh_token" validate:"required,max=2048"`
 }
+
+type ChangePasswordReq struct {
+	OldPassword string `json:"old_password" validate:"required,max=72"`
+	NewPassword string `json:"new_password" validate:"required,min=8,max=72,password"`
+}
