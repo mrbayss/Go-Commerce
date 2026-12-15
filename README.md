@@ -5,9 +5,9 @@
 [![GORM](https://img.shields.io/badge/GORM-v1.31.2-00ADD8)](https://gorm.io/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13%2B-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/Redis-v9-DC382D?logo=redis&logoColor=white)](https://redis.io/)
-[![Status](https://img.shields.io/badge/status-alpha-yellow)](./PROGRESS.md)
+[![Status](https://img.shields.io/badge/status-MVP%20complete-brightgreen)](./PROGRESS.md)
 
-> Backend API e-commerce **multi-vendor** (Go + Fiber v3). Status: **alpha** — slice autentikasi dasar + domain katalog (store, category, product) sudah ada, domain lain masih backlog.
+> Backend API e-commerce **multi-vendor** (Go + Fiber v3). Status: **MVP complete** (portfolio release) — alur demo penuh dari signup sampai order selesai/dibatalkan berjalan; scope dibekukan dan fitur lanjutan ada di roadmap.
 
 ## Deskripsi
 
@@ -15,13 +15,19 @@ GoCommerce adalah backend API e-commerce multi-vendor (pola Shopee/Tokopedia). D
 
 ## Status singkat
 
-- **Auth:** signup → verify OTP → resend OTP → login → refresh token → logout/revoke session.
+- **Auth:** signup → verify OTP → resend OTP → login → refresh token (rotasi) → logout/revoke session → ganti password (semua sesi dicabut).
 - **User:** `GET /users/me` (baca profil), `PATCH /users/me` (ubah nama/telepon), `PUT /users/me/avatar` (upload/ganti foto profil), `DELETE /users/me/avatar` (hapus foto profil) — semuanya Bearer Token. File avatar tersaji publik di `/uploads/avatars/...`.
 - **Store:** daftar toko + kelola toko sendiri (nama, deskripsi, logo, banner), disetujui admin (`approve`/`reject`) yang otomatis menaikkan/menurunkan role `buyer`↔`seller`.
 - **Category:** CRUD admin hierarkis (proteksi cycle, guard bila punya anak/produk) + baca kategori aktif.
 - **Product:** produk dengan varian (SKU, harga, stok), CRUD milik sendiri, foto produk (maks. 10 foto, satu primary otomatis pindah saat dihapus). Semua endpoint domain ini Bearer Auth.
-- **Middleware:** JWT stateless + RBAC dasar (`RequireAuth`, `RequireRoles`).
-- **Domain lain:** belum dikerjakan (lihat [PROGRESS.md](./PROGRESS.md)).
+- **Katalog publik:** `GET /products` (produk aktif dari toko aktif di kategori aktif dengan minimal satu varian aktif; filter toko/kategori/search + pagination) dan `GET /products/:id` dengan aturan visibilitas pemilik/admin vs user login lain.
+- **Address:** CRUD alamat milik sendiri dengan tepat satu alamat default.
+- **Cart:** cart milik sendiri — subtotal dihitung dari harga varian terkini di server, qty dibatasi stok.
+- **Order:** checkout per toko dalam satu transaksi (stok dikurangi, harga & alamat disnapshot, cart dikosongkan), list/detail buyer & seller, transisi status `pending_payment → paid → shipped → completed` dan `cancel` sebelum dikirim (stok dikembalikan).
+- **Middleware:** JWT-based authentication dengan session & revocation di Redis (`RequireAuth`) + RBAC (`RequireRoles`).
+- **Koleksi API:** [api-collection/](./api-collection) berisi koleksi Hoppscotch siap demo.
+
+Lihat [PROGRESS.md](./PROGRESS.md) untuk rekam status per fitur.
 
 ## Tech Stack
 
@@ -77,10 +83,15 @@ Env override: Viper mengganti `.` → `_` (mis. `POSTGRES_PASS`, `JWT_SECRET`). 
 | POST | `/api/v1/auth/login` | Public |
 | POST | `/api/v1/auth/refresh` | Public |
 | POST | `/api/v1/auth/logout` | Bearer Token |
+| POST | `/api/v1/auth/change-password` | Bearer Token |
 | GET | `/api/v1/users/me` | Bearer Token |
 | PATCH | `/api/v1/users/me` | Bearer Token |
 | PUT | `/api/v1/users/me/avatar` | Bearer Token |
 | DELETE | `/api/v1/users/me/avatar` | Bearer Token |
+| GET | `/api/v1/addresses` | Bearer Token |
+| POST | `/api/v1/addresses` | Bearer Token |
+| PATCH | `/api/v1/addresses/:id` | Bearer Token (pemilik) |
+| DELETE | `/api/v1/addresses/:id` | Bearer Token (pemilik) |
 | POST | `/api/v1/stores` | Bearer Token |
 | GET | `/api/v1/stores/me` | Bearer Token |
 | PATCH | `/api/v1/stores/me` | Bearer Token |
@@ -98,6 +109,7 @@ Env override: Viper mengganti `.` → `_` (mis. `POSTGRES_PASS`, `JWT_SECRET`). 
 | PATCH | `/api/v1/admin/categories/:id` | Admin |
 | DELETE | `/api/v1/admin/categories/:id` | Admin |
 | POST | `/api/v1/products` | Bearer Token (toko `active`) |
+| GET | `/api/v1/products` | Bearer Token (katalog publik, lihat aturan visibilitas) |
 | GET | `/api/v1/products/me` | Bearer Token |
 | GET | `/api/v1/products/:id` | Bearer Token (pemilik atau admin) |
 | PATCH | `/api/v1/products/:id` | Bearer Token (pemilik) |
@@ -108,6 +120,20 @@ Env override: Viper mengganti `.` → `_` (mis. `POSTGRES_PASS`, `JWT_SECRET`). 
 | POST | `/api/v1/products/:id/images` | Bearer Token (pemilik) |
 | PATCH | `/api/v1/products/:id/images/:imageId` | Bearer Token (pemilik) |
 | DELETE | `/api/v1/products/:id/images/:imageId` | Bearer Token (pemilik) |
+| GET | `/api/v1/cart` | Bearer Token |
+| POST | `/api/v1/cart/items` | Bearer Token |
+| PATCH | `/api/v1/cart/items/:id` | Bearer Token (pemilik) |
+| DELETE | `/api/v1/cart/items/:id` | Bearer Token (pemilik) |
+| DELETE | `/api/v1/cart` | Bearer Token |
+| POST | `/api/v1/orders` | Bearer Token (checkout) |
+| GET | `/api/v1/orders` · `/api/v1/orders/:id` | Bearer Token (buyer) |
+| GET | `/api/v1/seller/orders` · `/api/v1/seller/orders/:id` | Bearer Token (seller) |
+| PATCH | `/api/v1/seller/orders/:id/confirm-payment` | Bearer Token (seller) |
+| PATCH | `/api/v1/admin/orders/:id/confirm-payment` | Admin |
+| PATCH | `/api/v1/seller/orders/:id/ship` | Bearer Token (seller) |
+| PATCH | `/api/v1/orders/:id/complete` | Bearer Token (buyer) |
+| PATCH | `/api/v1/orders/:id/cancel` | Bearer Token (buyer) |
+| PATCH | `/api/v1/seller/orders/:id/cancel` | Bearer Token (seller) |
 | GET | `/uploads/avatars/<file>` · `/uploads/stores/<file>` · `/uploads/products/<file>` | Public (file statis) |
 
 ### `GET /api/v1/users/me`
@@ -239,6 +265,27 @@ Menghapus foto profil user yang sedang login: `avatar_url` di-set `null`, file d
 | 404 | User tidak ditemukan, atau user tidak punya avatar (`"avatar not found"`) |
 | 500 | Gagal mengakses database |
 
+### `POST /api/v1/auth/change-password`
+
+Mengganti password user yang sedang login. Request `{old_password, new_password}`. Password lama diverifikasi dengan bcrypt; password baru mengikuti aturan signup (min. 8 karakter, maks. 72 byte, huruf besar & kecil, angka, simbol, tanpa spasi) dan harus berbeda dari password lama. Setelah berhasil **semua sesi user dicabut** (refresh session dihapus dan access token di-blacklist), jadi client harus login ulang dengan password baru.
+
+```bash
+curl -X POST http://localhost:8080/api/v1/auth/change-password \
+  -H "Authorization: Bearer <access_token>" \
+  -H "Content-Type: application/json" \
+  -d '{"old_password": "Password123!", "new_password": "NewPassword456@"}'
+```
+
+| Status | Penyebab |
+|---|---|
+| 401 | Token absen/invalid/expired/revoked, atau password lama salah |
+| 403 | Akun tidak aktif |
+| 404 | User tidak ditemukan |
+| 409 | Password berubah bersamaan oleh request lain — ulangi dengan password terbaru |
+| 422 | Password baru tidak memenuhi aturan validasi, atau sama dengan password lama |
+| 500 | Gagal mengakses database |
+| 503 | Password sudah berubah tetapi pencabutan sesi di Redis gagal |
+
 ### Store (`/api/v1/stores`, `/api/v1/admin/stores`)
 
 Alur seller: daftar via `POST /stores` (status `pending`) → admin `PATCH /admin/stores/:id/approve` → role user naik `buyer` → `seller` dan toko menjadi `active`. `PATCH /admin/stores/:id/reject` menurunkan role `seller` → `buyer` dan menolak toko yang belum pernah aktif (`rejected`) atau men-suspend yang sudah aktif (`suspended`). Admin tidak pernah turun role. Approve/reject idempoten untuk status yang sama.
@@ -269,6 +316,63 @@ Aturan bisnis:
 - Slug produk stabil sejak create (tidak berubah saat rename).
 - Foto produk: `POST /products/:id/images` multipart field `image`, maks. 3 MB & 10 foto per produk (config `product.*`), format JPEG/PNG/WebP via magic bytes. Foto pertama otomatis menjadi primary; `PATCH {"is_primary": true}` memindahkan primary (hanya satu per produk); menghapus foto primary otomatis mempromosikan foto dengan `sort_order` terkecil. Menghapus produk menghapus semua varian + foto beserta file di disk.
 
+## Arsitektur
+
+```mermaid
+flowchart LR
+    Client[Client / Hoppscotch] --> Router["Router /api/v1"]
+    Router --> Middleware["Middleware:<br/>RequireAuth (JWT + Redis blacklist)<br/>RequireRoles (RBAC)"]
+    Middleware --> Controller["Controller<br/>(HTTP)"]
+    Controller --> Service["Service<br/>(business logic)"]
+    Service --> Repository["Repository<br/>(GORM)"]
+    Repository --> Postgres[("PostgreSQL")]
+    Service --> Redis[("Redis<br/>session · blacklist · cache")]
+    Service --> SMTP["SMTP<br/>(mailer)"]
+    Service --> Storage["Local storage<br/>(/uploads)"]
+```
+
+### ERD (entitas utama)
+
+```mermaid
+erDiagram
+    USER ||--o| STORE : owns
+    USER ||--o{ ADDRESS : has
+    USER ||--o{ CART_ITEM : owns
+    USER ||--o{ ORDER : buys
+    STORE ||--o{ PRODUCT : sells
+    STORE ||--o{ ORDER : receives
+    CATEGORY ||--o{ PRODUCT : groups
+    CATEGORY ||--o{ CATEGORY : parent_of
+    PRODUCT ||--o{ PRODUCT_VARIANT : has
+    PRODUCT ||--o{ PRODUCT_IMAGE : has
+    PRODUCT_VARIANT ||--o{ CART_ITEM : referenced
+    ADDRESS ||--o{ ORDER : snapshot_source
+    ORDER ||--|{ ORDER_ITEM : contains
+    PRODUCT_VARIANT ||--o{ ORDER_ITEM : referenced
+```
+
+## Alur demo (portfolio)
+
+1. **Auth:** signup → verifikasi OTP → login (menyimpan token) → refresh token.
+2. **Seller setup:** buat toko → admin approve (role naik ke `seller`) → login ulang → buat kategori/produk + varian + foto.
+3. **Buyer shopping:** buat alamat → lihat katalog → tambah item ke cart → checkout → terbentuk satu order per toko.
+4. **Order lifecycle:** seller konfirmasi pembayaran → seller kirim → buyer selesaikan; atau buyer/seller batalkan sebelum dikirim (stok kembali).
+5. **Keamanan akun:** ganti password → semua sesi dicabut → login ulang dengan password baru.
+
+Koleksi request lengkap (dengan environment) ada di [api-collection/](./api-collection).
+
+## Keputusan desain
+
+- **Checkout multi-vendor:** satu request checkout membuat satu order per toko dalam satu transaksi database; kegagalan satu toko me-rollback seluruh checkout.
+- **Snapshot:** harga varian dan alamat pengiriman disalin ke order agar riwayat tidak berubah ketika data sumber diedit.
+- **Stok:** divalidasi dan dikurangi saat checkout (baris varian dikunci), dikembalikan saat cancel yang valid; bukan saat item masuk cart.
+- **Pembayaran manual:** transfer di luar sistem, lalu seller pemilik toko/admin mengonfirmasi pembayaran. Bukan integrasi payment gateway.
+- **Token & sesi:** refresh token dirotasi dan disimpan sebagai hash di Redis; blacklist per sesi membuat access token bisa dicabut sebelum expired.
+- **Ganti password:** update hash bersyarat (compare-and-swap) mencegah dua request bersamaan sama-sama sukses, lalu semua sesi dicabut.
+- **RBAC + ownership:** role dari claims JWT, ditambah cek kepemilikan resource (akses asing dijawab 404 agar keberadaan data tidak bocor).
+- **Cache profil:** TTL 15 menit, diinvalidasi setiap kali data profil yang di-cache berubah.
+- **Upload:** tipe file divalidasi dari magic bytes, bukan ekstensi/Content-Type kiriman klien.
+
 ## Struktur Proyek
 
 ```
@@ -290,18 +394,30 @@ GoCommerce/
 │   ├── datastore/           # GORM & Redis client
 │   ├── pkg/mailer/          # SMTP + template
 │   └── {logger,validation}/
+├── api-collection/          # koleksi Hoppscotch + environment demo
 ├── config.yaml.example
 └── PROGRESS.md
 ```
 
-## Perintah pengembangan (opsional)
+## Testing & verifikasi
 
 ```bash
-gofmt -w .
+gofmt -l .
 go build ./...
 go vet ./...
-go test ./... -race
 ```
+
+Belum ada automated test suite. Pengujian dilakukan manual melalui koleksi API di [api-collection/](./api-collection) (alur sukses + guard utama), dan `go test ./...` saat ini tidak menemukan test file.
+
+## Batasan & roadmap
+
+Batasan MVP saat ini:
+
+- Pembayaran manual (tanpa payment gateway), pengiriman tanpa hitung ongkir/resi.
+- Pencabutan sesi saat ganti password memakai `SCAN` Redis (bukan index sesi), sehingga login yang berjalan bersamaan secara teoritis bisa lolos dari sweep.
+- Belum ada automated test, Docker Compose, atau deploy demo.
+
+Roadmap (dibekukan, bukan blocker MVP): docker-compose untuk PostgreSQL + Redis, forgot/reset password, deploy demo publik, payment gateway, shipment (ongkir/resi), voucher/promo, wallet, campaign, review/rating, chat, notification, refund.
 
 ## Dokumentasi
 
@@ -309,6 +425,7 @@ go test ./... -race
 |---|---|
 | [AGENTS.md](./AGENTS.md) | Panduan ringkas untuk agent/kontributor |
 | [PROGRESS.md](./PROGRESS.md) | Status fitur & arah berikutnya |
+| [api-collection/](./api-collection) | Koleksi request Hoppscotch + environment demo lokal |
 
 ## Catatan
 
