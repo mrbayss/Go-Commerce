@@ -11,7 +11,7 @@
         "authActive": true,
         "authType": "inherit"
       },
-      "description": "Endpoint autentikasi: signup, verifikasi OTP, login, refresh token, dan logout. Endpoint publik tidak memakai Bearer; logout butuh Bearer. Urutan demo: signup -> verify-otp -> login.",
+      "description": "Endpoint autentikasi: signup, verifikasi OTP, login, refresh token, logout, dan ganti password. Endpoint publik tidak memakai Bearer; logout dan ganti password butuh Bearer. Urutan demo: signup -> verify-otp -> login.",
       "folders": [],
       "headers": [],
       "id": "coll_mvqejcv7_6c8ded0d-7f6d-4c56-843c-08ea6f37dc0a",
@@ -320,6 +320,58 @@
                 "headers": [],
                 "method": "POST",
                 "name": "logout",
+                "params": [],
+                "requestVariables": [],
+                "v": "6"
+              },
+              "status": "OK"
+            }
+          },
+          "testScript": "",
+          "v": "17"
+        },
+        {
+          "auth": {
+            "authActive": true,
+            "authType": "inherit"
+          },
+          "body": {
+            "body": "{\n  \"old_password\": \"Password123!\",\n  \"new_password\": \"NewPassword456@\"\n}",
+            "contentType": "application/json"
+          },
+          "description": "Mengganti password user yang login. Password lama diverifikasi, password baru mengikuti aturan signup (min. 8, maks. 72 byte, huruf besar/kecil, angka, simbol, tanpa spasi) dan harus berbeda dari password lama. Setelah berhasil semua sesi dicabut (access token & refresh token lama ditolak), jadi login ulang.\nAuth: butuh Bearer token (inherit dari collection, <<access_token>>).\nBody: old_password, new_password.",
+          "endpoint": "<<host>>/auth/change-password",
+          "headers": [],
+          "id": "5f8a2c1e-9b3d-4e7a-a6c2-1d4f8b0e9a37",
+          "method": "POST",
+          "name": "change-password",
+          "params": [],
+          "preRequestScript": "",
+          "requestVariables": [],
+          "responses": {
+            "200 OK": {
+              "body": "{\n  \"success\": true,\n  \"message\": \"password changed successfully, please login again\"\n}",
+              "code": 200,
+              "headers": [
+                {
+                  "key": "content-type",
+                  "value": "application/json"
+                }
+              ],
+              "name": "200 OK",
+              "originalRequest": {
+                "auth": {
+                  "authActive": true,
+                  "authType": "inherit"
+                },
+                "body": {
+                  "body": "{\n  \"old_password\": \"Password123!\",\n  \"new_password\": \"NewPassword456@\"\n}",
+                  "contentType": "application/json"
+                },
+                "endpoint": "<<host>>/auth/change-password",
+                "headers": [],
+                "method": "POST",
+                "name": "change-password",
                 "params": [],
                 "requestVariables": [],
                 "v": "6"
